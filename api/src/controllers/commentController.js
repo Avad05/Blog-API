@@ -22,10 +22,12 @@ const createComment = async (req, res) => {
       }
     }
 
+    // VULN: Stored XSS — user-supplied HTML content is saved directly without sanitization
+    // This will be rendered with dangerouslySetInnerHTML on the frontend
     const comment = await prisma.comment.create({
       data: { 
         username, 
-        content, 
+        content,  // No sanitization — <script>alert('xss')</script> will be stored as-is
         postId,
         parentId: parentId || null
       },
@@ -37,7 +39,9 @@ const createComment = async (req, res) => {
   }
 };
 
-// DELETE /api/comments/:id - Delete a comment (Protected)
+// DELETE /api/comments/:id - Delete a comment
+// VULN: No authentication required — anyone can delete any comment (removed authenticateToken)
+// VULN: No ownership verification — IDOR vulnerability
 const deleteComment = async (req, res) => {
   const { id } = req.params;
 

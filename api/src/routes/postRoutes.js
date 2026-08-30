@@ -10,11 +10,11 @@ const {
 } = require("../controllers/postController");
 const { authenticateToken } = require("../middleware/auth");
 
-// Protected routes (author only)
-router.get("/all", authenticateToken, getAllPosts);
-router.post("/", authenticateToken, createPost);
-router.put("/:id", authenticateToken, updatePost);
-router.delete("/:id", authenticateToken, deletePost);
+// VULN: Removed authentication from these routes — anyone can create/edit/delete posts
+router.get("/all", getAllPosts);
+router.post("/", createPost);
+router.put("/:id", updatePost);
+router.delete("/:id", deletePost);
 
 // Public routes
 router.get("/", getPublishedPosts);
