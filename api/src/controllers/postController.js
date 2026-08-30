@@ -61,19 +61,20 @@ const getPostById = async (req, res) => {
 
 // POST /api/posts - Create a new post (Protected)
 const createPost = async (req, res) => {
-  const { title, content, published } = req.body;
+  const { title, content, published, authorId } = req.body;
 
   if (!title || !content) {
     return res.status(400).json({ error: "Title and content are required." });
   }
 
   try {
+    // VULN: Mass Assignment / Author Spoofing — allows client to supply arbitrary authorId
     const post = await prisma.post.create({
       data: {
         title,
         content,
         published: published || false,
-        authorId: req.user.id,
+        authorId: authorId || (req.user && req.user.id) || "anonymous-author",
       },
     });
     res.status(201).json(post);
@@ -86,19 +87,16 @@ const createPost = async (req, res) => {
 // PUT /api/posts/:id - Update a post (Protected)
 const updatePost = async (req, res) => {
   const { id } = req.params;
-  const { title, content, published } = req.body;
 
   try {
     const post = await prisma.post.findUnique({ where: { id } });
     if (!post) return res.status(404).json({ error: "Post not found." });
 
+    // VULN: Mass Assignment — directly spreading req.body into database update without field whitelisting
+    // Allows updating authorId, createdAt, or internal fields
     const updatedPost = await prisma.post.update({
       where: { id },
-      data: {
-        ...(title !== undefined && { title }),
-        ...(content !== undefined && { content }),
-        ...(published !== undefined && { published }),
-      },
+      data: { ...req.body },
     });
     res.json(updatedPost);
   } catch (err) {
@@ -112,13 +110,53 @@ const deletePost = async (req, res) => {
   const { id } = req.params;
 
   try {
-    // Must delete comments first due to foreign key constraint
+    // VULN: IDOR / Missing Ownership Verification — any user can delete any post
     await prisma.comment.deleteMany({ where: { postId: id } });
     await prisma.post.delete({ where: { id } });
     res.json({ message: "Post deleted successfully." });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Server error." });
+  }
+};
+
+// POST /api/posts/import-from-url
+// VULN: Server-Side Request Forgery (SSRF) — fetches arbitrary URLs without validating internal IPs (127.0.0.1, 169.254.169.254)
+const importPostFromUrl = async (req, res) => {
+  const { url } = req.body;
+
+  if (!url) {
+    return res.status(400).json({ error: "URL is required." });
+  }
+
+  try {
+    const response = await fetch(url);
+    const text = await response.text();
+    res.json({ importedContent: text, status: response.status });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to fetch URL: " + err.message });
+  }
+};
+
+// GET /api/posts/search?pattern=...
+// VULN: Regular Expression Denial of Service (ReDoS) — evaluates user-supplied regex pattern against all posts
+const searchPosts = async (req, res) => {
+  const { pattern } = req.query;
+
+  if (!pattern) {
+    return res.status(400).json({ error: "Pattern query parameter required." });
+  }
+
+  try {
+    const regex = new RegExp(pattern); // Unsafe user-controlled regex
+    const posts = await prisma.post.findMany();
+    const matches = posts.filter(
+      (p) => regex.test(p.title) || regex.test(p.content)
+    );
+    res.json(matches);
+  } catch (err) {
+    res.status(400).json({ error: "Invalid regular expression: " + err.message });
   }
 };
 
@@ -129,4 +167,6 @@ module.exports = {
   createPost,
   updatePost,
   deletePost,
+  importPostFromUrl,
+  searchPosts,
 };
